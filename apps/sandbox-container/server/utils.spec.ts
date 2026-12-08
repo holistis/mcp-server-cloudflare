@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { bytesToBase64, PathTraversalError, stripProtocolFromFilePath, toWorkdirPath } from './utils'
+import {
+	bytesToBase64,
+	PathTraversalError,
+	stripProtocolFromFilePath,
+	toWorkdirPath,
+} from './utils'
 
 describe('get_file_name_from_path', () => {
 	it('strips file:// protocol from path', async () => {
