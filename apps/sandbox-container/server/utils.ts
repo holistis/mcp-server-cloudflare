@@ -11,10 +11,14 @@ export async function stripProtocolFromFilePath(path: string): Promise<string> {
 	return path.startsWith('file://') ? path.replace('file://', '') : path
 }
 
+const MAX_PATH_IN_MESSAGE = 200
+
 /** Thrown by toWorkdirPath() when a `..` segment would climb above the working directory. */
 export class PathTraversalError extends Error {
 	constructor(path: string) {
-		super(`Path escapes the working directory: ${path}`)
+		const shown =
+			path.length > MAX_PATH_IN_MESSAGE ? `${path.slice(0, MAX_PATH_IN_MESSAGE)}…` : path
+		super(`Path escapes the working directory: ${shown}`)
 		this.name = 'PathTraversalError'
 	}
 }

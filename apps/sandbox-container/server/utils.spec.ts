@@ -51,6 +51,20 @@ describe('toWorkdirPath', () => {
 	it('treats a percent-encoded traversal attempt as a literal filename, not something to decode', () => {
 		expect(toWorkdirPath('..%2f..%2fetc%2fpasswd')).toBe('..%2f..%2fetc%2fpasswd')
 	})
+
+	// A rejected path's text reaches both the tool's error response and telemetry (trackTool /
+	// recordError), so an attacker-chosen path must not be echoed back unbounded.
+	it('truncates a very long rejected path in the error message', () => {
+		const hugePath = '../'.repeat(100_000) + 'etc/passwd'
+		try {
+			toWorkdirPath(hugePath)
+			expect.unreachable('expected toWorkdirPath to throw')
+		} catch (error) {
+			expect(error).toBeInstanceOf(PathTraversalError)
+			expect((error as Error).message.length).toBeLessThan(250)
+			expect((error as Error).message).toContain('…')
+		}
+	})
 })
 
 describe('bytesToBase64', () => {
