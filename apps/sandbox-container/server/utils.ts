@@ -11,10 +11,34 @@ export async function stripProtocolFromFilePath(path: string): Promise<string> {
 	return path.startsWith('file://') ? path.replace('file://', '') : path
 }
 
+/** Thrown by toWorkdirPath() when a `..` segment would climb above the working directory. */
+export class PathTraversalError extends Error {
+	constructor(path: string) {
+		super(`Path escapes the working directory: ${path}`)
+		this.name = 'PathTraversalError'
+	}
+}
+
 /**
  * Resolve a tool's file path against the container's working directory. A leading `/` is
  * dropped, so `file:///notes.txt` and `notes.txt` name the same file, as they always have.
+ * Throws PathTraversalError if a `..` segment would resolve outside the working directory,
+ * so `../etc/passwd` can't climb out of it the way a leading `/` is allowed to be ignored.
  */
 export function toWorkdirPath(path: string): string {
-	return path.replace(/^\/+/, '') || '.'
+	const segments: string[] = []
+	for (const segment of (path.replace(/^\/+/, '') || '.').split('/')) {
+		if (segment === '' || segment === '.') {
+			continue
+		}
+		if (segment === '..') {
+			if (segments.length === 0) {
+				throw new PathTraversalError(path)
+			}
+			segments.pop()
+			continue
+		}
+		segments.push(segment)
+	}
+	return segments.length === 0 ? '.' : segments.join('/')
 }
