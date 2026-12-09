@@ -317,11 +317,10 @@ export class UserContainer extends DurableObject<Env> {
 
 	async container_file_write(file: FileWrite): Promise<string> {
 		const path = toWorkdirPath(file.path)
-		// mkdir -p first: a parent that doesn't exist yet can't be a symlink, so only after this
-		// can assertRealWithinWorkdir see where the path will really land, following every
-		// symlink an existing ancestor (or the target itself, if it already exists) actually has.
-		await this.runOrThrow(['sh', '-c', 'mkdir -p "$(dirname "$1")"', 'sh', path])
+		// Checked before anything is created: buildRealpathCommand() resolves the deepest
+		// existing ancestor of path, so this is safe to run before mkdir -p, not only after it.
 		await this.assertRealWithinWorkdir(path)
+		await this.runOrThrow(['sh', '-c', 'mkdir -p "$(dirname "$1")"', 'sh', path])
 		const result = await this.runOrThrow(['sh', '-c', 'cat > "$1"', 'sh', path], {
 			stdin: file.text,
 		})

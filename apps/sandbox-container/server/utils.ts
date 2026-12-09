@@ -52,18 +52,20 @@ export function toWorkdirPath(path: string): string {
  * but `evil/passwd` still reads /etc/passwd once the shell follows it. This builds the command
  * that prints, with the working directory as cwd, two lines: the working directory's own real
  * path first (it is resolved fresh rather than assumed, in case the working directory itself is
- * a symlink in the container image), then the real path of `path`. Works whether or not `path`
- * exists yet (a write runs this right after `mkdir -p` on its parent, before the path itself
- * exists): it resolves the target itself if present, the parent directory otherwise, so every
- * symlink actually on disk gets followed.
+ * a symlink in the container image), then the real path of the deepest existing ancestor of
+ * `path` (itself, if it exists). Checking that ancestor, run BEFORE any `mkdir -p` on `path`'s
+ * parent, is what makes the check safe to run before creating anything: `mkdir -p` only ever
+ * creates plain directories under wherever that ancestor really is, on a real filesystem a
+ * symlink only at a level that already existed and was already checked, so nothing it creates
+ * can itself introduce a new escape. Checking only after `mkdir -p` ran, as this once did, lets
+ * `evil -> /etc` plus a write to `evil/newdir/x` create /etc/newdir before the write is rejected.
  */
 export function buildRealpathCommand(path: string): string[] {
 	return [
 		'sh',
 		'-c',
-		'realpath -- "." && ' +
-			'if [ -e "$1" ]; then realpath -- "$1"; ' +
-			'else d=$(dirname "$1") && b=$(basename "$1") && r=$(realpath -- "$d") && printf "%s/%s\\n" "$r" "$b"; fi',
+		'realpath -- "." && d="$1" && while [ ! -e "$d" ]; do p=$(dirname "$d"); ' +
+			'if [ "$p" = "$d" ]; then break; fi; d="$p"; done && realpath -- "$d"',
 		'sh',
 		path,
 	]
