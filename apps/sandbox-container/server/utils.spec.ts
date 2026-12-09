@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+	buildRealpathCommand,
 	bytesToBase64,
 	PathTraversalError,
+	realpathStaysWithinWorkdir,
 	stripProtocolFromFilePath,
 	toWorkdirPath,
 } from './utils'
@@ -70,5 +72,44 @@ describe('toWorkdirPath', () => {
 describe('bytesToBase64', () => {
 	it('encodes binary bytes', () => {
 		expect(bytesToBase64(new Uint8Array([0, 255, 137, 80, 78, 71]))).toBe('AP+JUE5H')
+	})
+})
+
+describe('buildRealpathCommand', () => {
+	it('runs the given path as its own positional argument, not interpolated into the script', () => {
+		const command = buildRealpathCommand('some file; rm -rf /.txt')
+		expect(command.at(-1)).toBe('some file; rm -rf /.txt')
+		expect(command.slice(0, -1)).toEqual(['sh', '-c', expect.any(String), 'sh'])
+	})
+})
+
+// buildRealpathCommand() itself only talks to a real container; what is tested here is the
+// parsing half, realpathStaysWithinWorkdir(), against the exact two-line shape the shell script
+// prints (a trailing newline, as every line from `realpath`/`printf '%s\n'` has).
+describe('realpathStaysWithinWorkdir', () => {
+	it.each([
+		['/workdir\n/workdir\n', 'the target resolves to the working directory itself'],
+		['/workdir\n/workdir/notes.txt\n', 'the target resolves inside the working directory'],
+		['/workdir\n/workdir/a/b/c.txt\n', 'the target resolves several levels inside'],
+		[
+			'/data/real-workdir\n/data/real-workdir/notes.txt\n',
+			'the working directory itself is a symlink, so its own real path is not literally "/workdir", and the target still resolves under that real root',
+		],
+	])('accepts when %j (%s)', (output) => {
+		expect(realpathStaysWithinWorkdir(output)).toBe(true)
+	})
+
+	it.each([
+		['/workdir\n/etc/passwd\n', 'a symlink inside the working directory resolves clean outside it'],
+		['/workdir\n/etc\n', 'a symlinked directory resolves to a sibling of the root'],
+		[
+			'/workdir\n/workdir-evil/notes.txt\n',
+			'a path that merely starts with the same characters must not pass a bare string-prefix check',
+		],
+		['/workdir\n', 'only one line came back (the target half of the script failed)'],
+		['', 'no output at all'],
+		['/workdir\n\n', 'the second line is blank'],
+	])('rejects when %j (%s)', (output) => {
+		expect(realpathStaysWithinWorkdir(output)).toBe(false)
 	})
 })

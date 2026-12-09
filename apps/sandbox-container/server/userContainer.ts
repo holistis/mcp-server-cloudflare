@@ -9,7 +9,13 @@ import {
 	TEMPLATE_SETUP,
 	TEMPLATE_VERSION,
 } from './sandboxTemplate'
-import { bytesToBase64, toWorkdirPath } from './utils'
+import {
+	buildRealpathCommand,
+	bytesToBase64,
+	PathTraversalError,
+	realpathStaysWithinWorkdir,
+	toWorkdirPath,
+} from './utils'
 
 import type { ExecParams, FileWrite } from '../shared/schema'
 import type { Env } from './sandbox.server.context'
@@ -243,13 +249,29 @@ export class UserContainer extends DurableObject<Env> {
 		return `${output}Process exited with code: ${result.exitCode}`
 	}
 
+	/**
+	 * A `..`-free, workdir-relative path can still resolve outside WORKDIR through a symlink that
+	 * is actually on disk there. Throws PathTraversalError if it does, same as toWorkdirPath()
+	 * does for a lexical `..` escape.
+	 */
+	private async assertRealWithinWorkdir(path: string): Promise<void> {
+		const result = await this.runOrThrow(buildRealpathCommand(path))
+		const output = new TextDecoder().decode(result.stdout)
+		if (result.exitCode !== 0 || !realpathStaysWithinWorkdir(output)) {
+			throw new PathTraversalError(path)
+		}
+	}
+
 	async container_file_delete(filePath: string): Promise<boolean> {
-		const result = await this.runOrThrow(['rm', '-r', '--', toWorkdirPath(filePath)])
+		const path = toWorkdirPath(filePath)
+		await this.assertRealWithinWorkdir(path)
+		const result = await this.runOrThrow(['rm', '-r', '--', path])
 		return result.exitCode === 0
 	}
 
 	async container_file_read(filePath: string): Promise<FileContents> {
 		const path = toWorkdirPath(filePath)
+		await this.assertRealWithinWorkdir(path)
 		const kind = new TextDecoder()
 			.decode(
 				(
@@ -294,10 +316,15 @@ export class UserContainer extends DurableObject<Env> {
 	}
 
 	async container_file_write(file: FileWrite): Promise<string> {
-		const result = await this.runOrThrow(
-			['sh', '-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'sh', toWorkdirPath(file.path)],
-			{ stdin: file.text }
-		)
+		const path = toWorkdirPath(file.path)
+		// mkdir -p first: a parent that doesn't exist yet can't be a symlink, so only after this
+		// can assertRealWithinWorkdir see where the path will really land, following every
+		// symlink an existing ancestor (or the target itself, if it already exists) actually has.
+		await this.runOrThrow(['sh', '-c', 'mkdir -p "$(dirname "$1")"', 'sh', path])
+		await this.assertRealWithinWorkdir(path)
+		const result = await this.runOrThrow(['sh', '-c', 'cat > "$1"', 'sh', path], {
+			stdin: file.text,
+		})
 		if (result.exitCode !== 0) {
 			throw new Error(`Failed to write ${file.path}: ${result.stderr}`)
 		}

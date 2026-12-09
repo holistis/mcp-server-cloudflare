@@ -46,3 +46,40 @@ export function toWorkdirPath(path: string): string {
 	}
 	return segments.length === 0 ? '.' : segments.join('/')
 }
+
+/**
+ * The lexical check in toWorkdirPath() can't see a symlink: `evil -> /etc` has no `..` segment,
+ * but `evil/passwd` still reads /etc/passwd once the shell follows it. This builds the command
+ * that prints, with the working directory as cwd, two lines: the working directory's own real
+ * path first (it is resolved fresh rather than assumed, in case the working directory itself is
+ * a symlink in the container image), then the real path of `path`. Works whether or not `path`
+ * exists yet (a write runs this right after `mkdir -p` on its parent, before the path itself
+ * exists): it resolves the target itself if present, the parent directory otherwise, so every
+ * symlink actually on disk gets followed.
+ */
+export function buildRealpathCommand(path: string): string[] {
+	return [
+		'sh',
+		'-c',
+		'realpath -- "." && ' +
+			'if [ -e "$1" ]; then realpath -- "$1"; ' +
+			'else d=$(dirname "$1") && b=$(basename "$1") && r=$(realpath -- "$d") && printf "%s/%s\\n" "$r" "$b"; fi',
+		'sh',
+		path,
+	]
+}
+
+/**
+ * Parses the two lines buildRealpathCommand() prints and says whether the target is the real
+ * working directory or stays inside it. Trailing-slash safe, so a sibling that merely starts
+ * with the same characters (`/workdir-evil` next to `/workdir`) can't pass by a bare
+ * string-prefix check.
+ */
+export function realpathStaysWithinWorkdir(output: string): boolean {
+	const lines = output.trim().split('\n')
+	if (lines.length !== 2 || !lines[0] || !lines[1]) {
+		return false
+	}
+	const [root, real] = lines
+	return real === root || real.startsWith(`${root}/`)
+}
