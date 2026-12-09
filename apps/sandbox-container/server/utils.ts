@@ -51,24 +51,18 @@ export function toWorkdirPath(path: string): string {
  * The lexical check in toWorkdirPath() can't see a symlink: `evil -> /etc` has no `..` segment,
  * but `evil/passwd` still reads /etc/passwd once the shell follows it. This builds the command
  * that prints, with the working directory as cwd, two lines: the working directory's own real
- * path first (it is resolved fresh rather than assumed, in case the working directory itself is
- * a symlink in the container image), then the real path of the deepest existing ancestor of
- * `path` (itself, if it exists). Checking that ancestor, run BEFORE any `mkdir -p` on `path`'s
- * parent, is what makes the check safe to run before creating anything: `mkdir -p` only ever
- * creates plain directories under wherever that ancestor really is, on a real filesystem a
- * symlink only at a level that already existed and was already checked, so nothing it creates
- * can itself introduce a new escape. Checking only after `mkdir -p` ran, as this once did, lets
- * `evil -> /etc` plus a write to `evil/newdir/x` create /etc/newdir before the write is rejected.
+ * path first (resolved fresh rather than assumed, in case the working directory itself is a
+ * symlink in the container image), then the real path of `path` itself, via `realpath -m`.
+ * `-m` is what makes this correct in every shape path can take: unlike plain `realpath`, it
+ * never requires `path` (or any prefix of it) to exist, and it still resolves every symlink
+ * actually on disk along the way, dangling or not, rather than only the ones a hand-rolled
+ * existence check happens to walk past. That is also what makes the check safe to run before
+ * `mkdir -p` creates anything: `evil -> /etc` plus a write to `evil/newdir/x`, or to `evil`
+ * itself when `evil` dangles, resolves to where it would really land either way, with nothing
+ * created yet to resolve around.
  */
 export function buildRealpathCommand(path: string): string[] {
-	return [
-		'sh',
-		'-c',
-		'realpath -- "." && d="$1" && while [ ! -e "$d" ]; do p=$(dirname "$d"); ' +
-			'if [ "$p" = "$d" ]; then break; fi; d="$p"; done && realpath -- "$d"',
-		'sh',
-		path,
-	]
+	return ['sh', '-c', 'realpath -- "." && realpath -m -- "$1"', 'sh', path]
 }
 
 /**
