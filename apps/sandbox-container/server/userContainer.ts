@@ -317,8 +317,9 @@ export class UserContainer extends DurableObject<Env> {
 
 	async container_file_write(file: FileWrite): Promise<string> {
 		const path = toWorkdirPath(file.path)
-		// Checked before anything is created: buildRealpathCommand() resolves the deepest
-		// existing ancestor of path, so this is safe to run before mkdir -p, not only after it.
+		// Checked before anything is created: buildRealpathCommand() runs `realpath -m` on
+		// path itself, which needs no prefix of it to exist, so this is safe to run before
+		// mkdir -p, not only after it.
 		await this.assertRealWithinWorkdir(path)
 		await this.runOrThrow(['sh', '-c', 'mkdir -p "$(dirname "$1")"', 'sh', path])
 		const result = await this.runOrThrow(['sh', '-c', 'cat > "$1"', 'sh', path], {
